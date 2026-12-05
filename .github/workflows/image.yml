@@ -1,0 +1,60 @@
+name: Image
+
+# Builds the worker image and pushes it to Amazon ECR on every merge to main
+# (or by hand from the Actions tab). The AWS Fargate task definitions run the
+# `latest` tag, so the next task picks up the new image automatically.
+#
+# Auth is GitHub OIDC -> the `gha-research-agents-image-push` IAM role
+# (defined in the private dennisworks/aws-infra CDK app), which can only push to
+# the `research-agents` ECR repository and only trusts this repo's main branch.
+# No AWS keys are stored here. The account id lives in the repo variable
+# AWS_ACCOUNT_ID; forks (or repos without it) skip the job.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: image-push
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-2
+  ECR_REPOSITORY: research-agents
+
+jobs:
+  push:
+    name: build & push (arm64)
+    if: vars.AWS_ACCOUNT_ID != ''
+    # Native ARM runner: the Fargate tasks are ARM64 (Graviton), so no QEMU.
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/gha-research-agents-image-push
+          aws-region: ${{ env.AWS_REGION }}
+
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2.2.0
+
+      - name: Build
+        env:
+          IMAGE: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}
+        run: |
+          docker build --platform linux/arm64 \
+            --label org.opencontainers.image.revision="$GITHUB_SHA" \
+            -t "$IMAGE:${GITHUB_SHA::7}" -t "$IMAGE:latest" .
+
+      - name: Push
+        env:
+          IMAGE: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}
+        run: |
+          docker push "$IMAGE:${GITHUB_SHA::7}"
+          docker push "$IMAGE:latest"
+          echo "Pushed \`$IMAGE:${GITHUB_SHA::7}\` (+ \`latest\`)" >> "$GITHUB_STEP_SUMMARY"
