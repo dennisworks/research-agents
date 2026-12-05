@@ -149,6 +149,11 @@ to run a second persona, or mount a brief and pass
 The container needs outbound HTTPS to `api.anthropic.com` and `api.tavily.com`
 (plus your `PUBLISH_URL` host, if set).
 
+The author's deployment also runs it as on-demand AWS Fargate tasks (ARM64):
+`.github/workflows/image.yml` builds the image on every merge to `main` and
+pushes it to Amazon ECR via GitHub OIDC. It only runs when the repo variable
+`AWS_ACCOUNT_ID` is set, so forks skip it.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
