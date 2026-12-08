@@ -16,7 +16,6 @@ archived (or backend-consumed) only after the run succeeds.
 
 import argparse
 import os
-import re
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -58,21 +57,31 @@ def _run_model_check() -> int:
 BRIEF_URL_MAX_BYTES = 256 * 1024
 
 
+class BriefFetchError(Exception):
+    """A --brief-url fetch failed. The message never contains the URL (a
+    pre-signed link carries a credential), only what went wrong."""
+
+
 def _fetch_brief(url: str) -> str:
-    """GET a brief over HTTPS. Redirects aren't followed and the body is capped,
-    so a bad link fails fast instead of pulling arbitrary content."""
+    """GET a brief over HTTPS. Redirects aren't followed and the body is
+    streamed with a hard cap, so a bad link fails fast instead of pulling
+    arbitrary content into memory."""
     if urlsplit(url).scheme != "https":
-        raise ValueError("--brief-url must be an https:// URL")
-    resp = httpx.get(url, timeout=30, follow_redirects=False)
-    resp.raise_for_status()
-    if len(resp.content) > BRIEF_URL_MAX_BYTES:
-        raise ValueError(f"brief larger than {BRIEF_URL_MAX_BYTES} bytes")
-    return resp.text
-
-
-def _redact(message: str) -> str:
-    """Strip query strings (pre-signed URL signatures) from an error message."""
-    return re.sub(r"(https?://[^\s?'\"]+)\?[^\s'\"]*", r"\1?<redacted>", message)
+        raise BriefFetchError("--brief-url must be an https:// URL")
+    try:
+        with httpx.stream("GET", url, timeout=30, follow_redirects=False) as resp:
+            if resp.status_code >= 300:
+                raise BriefFetchError(f"HTTP {resp.status_code}")
+            body = bytearray()
+            for chunk in resp.iter_bytes():
+                body += chunk
+                if len(body) > BRIEF_URL_MAX_BYTES:
+                    raise BriefFetchError(f"brief larger than {BRIEF_URL_MAX_BYTES} bytes")
+            encoding = resp.encoding or "utf-8"
+    except httpx.HTTPError as e:
+        # httpx messages embed the request URL; report only the error type.
+        raise BriefFetchError(type(e).__name__) from None
+    return bytes(body).decode(encoding, errors="replace")
 
 
 def main() -> int:
@@ -133,9 +142,10 @@ def main() -> int:
     elif args.brief_url:
         try:
             brief, category = parse_text(_fetch_brief(args.brief_url))
-        except (httpx.HTTPError, ValueError) as e:
-            # Never echo the URL itself: a pre-signed link carries a credential.
-            print(f"[brief-url] {type(e).__name__}: {_redact(str(e))}", file=sys.stderr)
+        except (BriefFetchError, ValueError) as e:
+            # Neither carries the URL: BriefFetchError is built without it, and
+            # parse_text's ValueError is about the content ("empty brief").
+            print(f"[brief-url] {e}", file=sys.stderr)
             return 2
         host = urlsplit(args.brief_url).hostname
         print(f"[prompt] brief-url from {host} (category={category or '-'})", file=sys.stderr)
