@@ -34,7 +34,11 @@ article.
 
 For a longer brief than fits on a command line, put it in a Markdown file
 (with optional `category:` frontmatter) and pass `--brief-file path.md` — it's
-treated like a `--topic` and also skips prompt resolution.
+treated like a `--topic` and also skips prompt resolution. Where the worker
+can't see a local file (e.g. a container without a volume), `--brief-url
+https://…` fetches the same format over HTTPS instead — typically a
+short-lived pre-signed object-storage link. Redirects aren't followed, the
+body is streamed with a 256 KB cap, and errors never include the URL (only the host is logged on success).
 
 - `ANTHROPIC_API_KEY` — console.anthropic.com
 - `TAVILY_API_KEY` — app.tavily.com (free tier: 1,000 credits/month)
