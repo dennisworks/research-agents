@@ -1,4 +1,10 @@
-# Shows cron — publishing live-music listings to mumblingpundit (VPS)
+# Shows — publishing live-music listings to mumblingpundit
+
+> **Status (Dec 2026): not scheduled anywhere.** This was written as a VPS
+> crontab plan, but the daily line was never added, and the VPS no longer runs
+> research-agents at all (the author's runs moved to AWS Fargate). The env,
+> region, venue-list and verify steps below still apply to any Docker host.
+> §5 now covers scheduling, including what an AWS version would need.
 
 Parallels `mumblingpundit-backend-cron.md` (the article backend) but for the
 **shows** graph. Two differences that matter:
@@ -9,34 +15,31 @@ Parallels `mumblingpundit-backend-cron.md` (the article backend) but for the
   pipeline), so the shows cron **overrides the entrypoint** to run the shows
   module instead.
 
-Runs as user `dennis` on the VPS. Reuses the same Docker image + repo; it's one
-env file + one daily crontab line. Requires the shows graph + sink + region
+Reuses the same Docker image; it needs one env file and one daily scheduled
+run. Requires the shows graph + sink + region
 scoping to be in the built image: `ShowSink` (PR #9, `ba7c71f`) and region
 scoping + `--venues` (PR #10, `9f96ab8`).
 
-## 1. Pull + build (first time / manual test)
-
-The 06:00 dennisworks cron already does `git pull --ff-only && docker build`, so
-normally the image is fresh. For the first manual test, do it by hand:
+## 1. Build the image
 
 ```sh
-cd /home/dennis/sites/research-agents
 git pull --ff-only
 docker build -q -t research-agents .
 ```
 
-## 2. Env file — `/home/dennis/sites/research-agents/.env.shows`
+(On AWS the image is built by the `Image` workflow on every merge to `main`.)
+
+## 2. Env file — `.env.shows`
 
 Reuses the shared Anthropic/Tavily keys from `.env`; only the backend + token
 differ. This pulls the two keys from the existing `.env` and prompts for the
 secret so it never lands in shell history:
 
 ```sh
-cd /home/dennis/sites/research-agents
 read -rsp 'mumblingpundit CRON_SECRET: ' MP_CRON_SECRET; echo
 {
   grep -E '^(ANTHROPIC_API_KEY|TAVILY_API_KEY)=' .env
-  echo 'PUBLISH_URL=https://mumblingpundit.vercel.app'
+  echo 'PUBLISH_URL=https://www.mumblingpundit.com'
   echo "PUBLISH_TOKEN=$MP_CRON_SECRET"
   echo '# A full metro show list overruns the 8000-token default and truncates the'
   echo '# structured output; opus-4-8 supports far more, so give the extraction room.'
@@ -81,8 +84,6 @@ $EDITOR venues.json                     # delete any venue that isn't north/NW s
 ## 4. Verify before scheduling
 
 ```sh
-cd /home/dennis/sites/research-agents
-
 # a) Auth preflight — empty batch, valid token. Expect 200 {"created":0,...};
 #    writes nothing. A 401 means the token doesn't match mumblingpundit's CRON_SECRET.
 url=$(grep '^PUBLISH_URL='   .env.shows | cut -d= -f2-)
@@ -111,29 +112,29 @@ Note the curated-list run **mounts** `venues.json` into the container (`-v`) —
 the repo checkout isn't the container's filesystem, so the file has to be mounted
 at a path the process can read.
 
-## 5. Crontab entry (append via `crontab -e` for `dennis`)
+## 5. Scheduling
 
-Keep the existing dennisworks + mumblingpundit article lines as-is. Add one daily
-shows line at 06:20 UTC (after the 06:00 build has refreshed the image). The
-region string is inlined here — cron has no shell vars:
+Shows is a genuinely daily job (unlike article drafts), so it needs a scheduler.
 
-```cron
-# mumblingpundit: daily north/NW-side Chicago live-music shows at 06:20 UTC (after
-# the 06:00 dennisworks line has git-pulled + rebuilt the shared image). No prompts
-# mount, no manual-poll — shows is region-driven. Entrypoint overridden to run the
-# shows module instead of main.py.
-20 6 * * * cd /home/dennis/sites/research-agents && docker run --rm --entrypoint uv --env-file .env.shows research-agents run --no-sync python -m research_agents.shows --region "the North and Northwest Sides of Chicago, IL — Lincoln Park, Lakeview, Wrigleyville, Uptown, Edgewater, Andersonville, Rogers Park, Lincoln Square, North Center, Roscoe Village, Avondale, Logan Square, Irving Park, Albany Park, Portage Park, Jefferson Park; EXCLUDE the Loop, West Loop, Pilsen, the South and West Sides, and suburbs." >> /home/dennis/research-agents-shows.log 2>&1
-```
-
-**Curated-list variant (hard-scoped).** Mount the pruned `venues.json` and add
-`--venues`; the region string is then just a label for the batch:
+**Any Docker host (cron):** one daily line, after the image is refreshed:
 
 ```cron
-20 6 * * * cd /home/dennis/sites/research-agents && docker run --rm --entrypoint uv --env-file .env.shows -v /home/dennis/sites/research-agents/venues.json:/app/venues.json:ro research-agents run --no-sync python -m research_agents.shows --region "North/NW Chicago" --venues /app/venues.json >> /home/dennis/research-agents-shows.log 2>&1
+20 6 * * * cd /path/to/research-agents && docker run --rm --entrypoint uv --env-file .env.shows research-agents run --no-sync python -m research_agents.shows --region "<REGION>" >> shows.log 2>&1
 ```
+
+For the curated list, add `-v $PWD/venues.json:/app/venues.json:ro` and
+`--venues /app/venues.json`.
+
+**AWS (the author's setup), not built yet.** It would be an EventBridge
+Scheduler schedule (daily) → ECS `RunTask` of a dedicated **shows task
+definition**. That needs its own task definition because a `RunTask` override
+can change the container's command but not its entrypoint. The shows task
+definition would set `entryPoint: ["uv","run","--no-sync","python","-m","research_agents.shows"]`,
+take the region (and optional `--venues`) as its command, and read
+`PUBLISH_TOKEN` from SSM like the article backends. Give it a larger memory
+size if full-metro runs need it.
 
 ## 6. Multiple regions
 
-For more than one area, add one `docker run … --region "<name>"` per region on the
-same line (`&&`-chained) or fold them into a small `run-shows.sh` loop, same shape
-as the `run-daily.sh` fan-out in `mumblingpundit-backend-cron.md` §5.
+For more than one area, run once per region (one cron line or schedule each), or
+wrap the runs in a small script that loops over the regions.

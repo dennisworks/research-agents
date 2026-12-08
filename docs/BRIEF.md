@@ -8,7 +8,7 @@ contributor workflow see [`CLAUDE.md`](../CLAUDE.md).
 
 A small, deliberately un-frameworked research pipeline: **a topic goes in, a
 cited Markdown article comes out.** One search agent, a two-stage LLM flow,
-Pydantic-validated output. It runs as a CLI/cron job (there is no server), and
+Pydantic-validated output. It runs as a CLI / batch job (there is no server), and
 it's written to be read and forked rather than configured.
 
 ```
@@ -112,8 +112,9 @@ complete self-contained replacement with renumbered citations.
 - **Entrypoints:** `--topic` (ad-hoc), no args (daily/queue), `--manual`
   (claim a backend "Run now" request), `--dry-run` (print JSON, no publish),
   `--check-model`.
-- **Deployment:** built from the root `Dockerfile`, run from cron (06:00 UTC),
-  needs only outbound HTTPS to Anthropic + Tavily (+ your `PUBLISH_URL` host).
+- **Deployment:** built from the root `Dockerfile`, run as a one-shot container
+  (cron on any Docker host, or on-demand AWS Fargate tasks in the author's
+  setup); needs only outbound HTTPS to Anthropic + Tavily (+ your `PUBLISH_URL` host).
   Also ships a hardened `.devcontainer` (secure-devcontainer template) for
   agent-safe local dev.
 - **CI:** `main` is protected; PRs run `lint` (ruff) + `test` (pytest, fully
