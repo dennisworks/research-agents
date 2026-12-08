@@ -23,8 +23,8 @@ Shows need their **own** endpoint because the artifact and the dedupe semantics 
 
 This handoff asks you to build that receiving endpoint (+ storage + display) in
 mumblingpundit. Once the contract below is agreed, I'll add a `ShowSink` on the
-research-agents side that POSTs to it and a `.env.shows` VPS cron entry (same pattern as
-`docs/mumblingpundit-backend-cron.md`).
+research-agents side that POSTs to it and a daily scheduled run (originally
+planned as a VPS cron entry; see `docs/shows-backend-cron.md` for current status).
 
 ## What to build (phase 1 — shows ingest)
 
@@ -123,7 +123,9 @@ a non-URL `source_url`, nulls a non-URL `ticket_url`, and de-dupes within the ba
 1. Add a `ShowSink` (in `research_agents/sinks.py` or a sibling) that POSTs a `ShowList` to
    `/api/shows/ingest` with the bearer token, honoring your agreed response shape.
 2. Wire it into `shows.run()` (replace the `TODO(sink)`).
-3. Add a `.env.shows` + VPS crontab entry per `docs/shows-backend-cron.md`
+3. Add a `.env.shows` + a daily schedule per `docs/shows-backend-cron.md`
+   (originally planned as a VPS crontab entry; see that doc's status note —
+   scheduling is not set up yet)
    (reuses the same Docker image; new env file points `PUBLISH_URL` at mumblingpundit and
    sets the token to its `CRON_SECRET`). Note: unlike the article backends (now
    on-demand — see `docs/mumblingpundit-backend-cron.md`), shows is genuinely a

@@ -17,8 +17,15 @@
 # Only useful alongside a backend that implements the prompt-queue endpoints;
 # a file-only setup doesn't need this.
 #
-# Console visibility (optional): if the env file also sets AGENT_CONTROL_URL
-# (+ AGENT_CONTROL_TOKEN), the run is registered with the agent-control console
+# This is the self-hosted (cron + Docker) way to serve "Run now". The author's
+# own deployment no longer uses it: an AWS Lambda polls the same endpoint and
+# starts a Fargate task with --manual instead (same backend contract).
+#
+# Console visibility (optional, legacy): if the env file also sets
+# AGENT_CONTROL_URL (+ AGENT_CONTROL_TOKEN), the run is registered with a
+# console that implements POST /runs/external (the original FastAPI
+# agent-control did; its AWS replacement records runs from ECS events and has
+# no such endpoint, so leave these unset there)
 # so "Run now" (queue) runs appear there alongside console-triggered runs — a
 # start record before the worker runs, a finish record after. Every such call is
 # best-effort (`|| true`): a console outage never blocks or fails the actual run.

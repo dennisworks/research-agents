@@ -42,7 +42,7 @@ fallback), `test_sinks.py` (file frontmatter, sink selection, webhook payload +
 
 ## No staging server
 
-This is a CLI/cron job, not a web app, so there's no staging deploy to preview.
+This is a CLI / batch job, not a web app, so there's no staging deploy to preview.
 "Exercise the change" means running the pipeline on the branch:
 
 - `uv run python main.py --topic "..." --dry-run` — real run, prints JSON, no publish.
