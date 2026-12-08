@@ -3,6 +3,7 @@
     python main.py                 # daily mode: resolve prompt (dated -> queue -> default)
     python main.py --topic "..."   # ad-hoc topic, ignores the prompts directory
     python main.py --brief-file f  # read a full Markdown brief from a file (with frontmatter)
+    python main.py --brief-url u   # same, fetched from an https:// URL (e.g. a pre-signed link)
     python main.py --dry-run       # print article JSON to stdout, don't publish
     python main.py --manual        # backend only: run the prompt behind a "Run now" request
     python main.py --check-model   # verify the model supports tool calling + structured output
@@ -15,16 +16,19 @@ archived (or backend-consumed) only after the run succeeds.
 
 import argparse
 import os
+import re
 import sys
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
+import httpx
 from dotenv import load_dotenv
 
 from research_agents import config, remote_prompts
 from research_agents.agent import probe_model, run
-from research_agents.prompts import ResolvedPrompt, archive, parse_file, resolve
+from research_agents.prompts import ResolvedPrompt, archive, parse_file, parse_text, resolve
 from research_agents.sinks import DuplicateDraft, get_sink
 
 
@@ -51,6 +55,26 @@ def _run_model_check() -> int:
     return 0 if ok else 1
 
 
+BRIEF_URL_MAX_BYTES = 256 * 1024
+
+
+def _fetch_brief(url: str) -> str:
+    """GET a brief over HTTPS. Redirects aren't followed and the body is capped,
+    so a bad link fails fast instead of pulling arbitrary content."""
+    if urlsplit(url).scheme != "https":
+        raise ValueError("--brief-url must be an https:// URL")
+    resp = httpx.get(url, timeout=30, follow_redirects=False)
+    resp.raise_for_status()
+    if len(resp.content) > BRIEF_URL_MAX_BYTES:
+        raise ValueError(f"brief larger than {BRIEF_URL_MAX_BYTES} bytes")
+    return resp.text
+
+
+def _redact(message: str) -> str:
+    """Strip query strings (pre-signed URL signatures) from an error message."""
+    return re.sub(r"(https?://[^\s?'\"]+)\?[^\s'\"]*", r"\1?<redacted>", message)
+
+
 def main() -> int:
     load_dotenv()
     parser = argparse.ArgumentParser(description=__doc__)
@@ -61,6 +85,11 @@ def main() -> int:
     source.add_argument(
         "--brief-file",
         help="path to a Markdown brief file (optional `category` frontmatter); skips prompt resolution",
+    )
+    source.add_argument(
+        "--brief-url",
+        help="HTTPS URL of a Markdown brief (same format as --brief-file), e.g. a short-lived "
+        "pre-signed link; skips prompt resolution",
     )
     source.add_argument(
         "--manual",
@@ -101,6 +130,15 @@ def main() -> int:
         print(
             f"[prompt] brief-file {args.brief_file} (category={category or '-'})", file=sys.stderr
         )
+    elif args.brief_url:
+        try:
+            brief, category = parse_text(_fetch_brief(args.brief_url))
+        except (httpx.HTTPError, ValueError) as e:
+            # Never echo the URL itself: a pre-signed link carries a credential.
+            print(f"[brief-url] {type(e).__name__}: {_redact(str(e))}", file=sys.stderr)
+            return 2
+        host = urlsplit(args.brief_url).hostname
+        print(f"[prompt] brief-url from {host} (category={category or '-'})", file=sys.stderr)
     elif args.manual:
         # A manual "Run now" request is a backend feature; there is no local
         # equivalent to fall back to.

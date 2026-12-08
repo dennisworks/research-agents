@@ -31,7 +31,10 @@ class ResolvedPrompt:
 
 
 def _parse(path: Path) -> tuple[str, str | None]:
-    raw = path.read_text()
+    return _parse_text(path.read_text())
+
+
+def _parse_text(raw: str) -> tuple[str, str | None]:
     match = _FRONTMATTER.match(raw)
     category = None
     body = raw
@@ -56,6 +59,18 @@ def parse_file(path: Path) -> tuple[str, str | None]:
     text, category = _parse(path)
     if not text:
         raise ValueError(f"empty brief file: {path}")
+    return text, category
+
+
+def parse_text(raw: str) -> tuple[str, str | None]:
+    """Parse brief text (same format as a brief file) -> (body, category).
+
+    For briefs that don't come from a local file, e.g. `--brief-url`. Raises
+    ValueError if the body is empty.
+    """
+    text, category = _parse_text(raw)
+    if not text:
+        raise ValueError("empty brief")
     return text, category
 
 
